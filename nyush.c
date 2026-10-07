@@ -3,9 +3,11 @@
 #include <unistd.h>
 #include <string.h>
 
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
 #define PATH_MAX 256
 
-int init_shell() {
+int print_prompt() {
   char cwd[PATH_MAX];
   
   if (getcwd(cwd, sizeof(cwd)) != NULL) {
@@ -26,12 +28,26 @@ int init_shell() {
     fflush(stdout);
   } else {
     perror("getcwd() error!");
-    return 1;
+    return EXIT_FAILURE;
   }
 
-  return 0;
+  return EXIT_SUCCESS;
 }
 
 int main() {
-  return init_shell();
+  char *line = NULL;
+  size_t size = 0;
+
+  while (1) {
+  
+    if (print_prompt() != EXIT_SUCCESS) return EXIT_FAILURE;
+
+
+    ssize_t nread = getline(&line, &size, stdin);
+    
+    if (nread == -1) break;
+  }
+
+  free(line);
+  return EXIT_SUCCESS;
 }
