@@ -1,0 +1,18 @@
+# Compiled executable
+nyush
+
+# Object files
+*.o
+
+# Zip submissions
+*.zip
+
+# macOS metadata
+.DS_Store
+__MACOSX/
+._*
+
+# Editor swap/temporary files
+*.swp
+*.swo
+*~
