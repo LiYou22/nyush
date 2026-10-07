@@ -1,5 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <string.h>
 
@@ -39,13 +41,34 @@ int main() {
   size_t size = 0;
 
   while (1) {
-  
+    /* Print prompts. */
     if (print_prompt() != EXIT_SUCCESS) return EXIT_FAILURE;
 
-
+    /* Read user inputs. */
     ssize_t nread = getline(&line, &size, stdin);
-    
     if (nread == -1) break;
+
+    /* Create a child to execute user program. */
+    pid_t pid = fork();
+    if (pid < 0) {
+      perror("fork() failed!");
+      return EXIT_FAILURE;
+    } else if (pid == 0) {
+      // Child -> execute the new process
+      // For now, simply executes ls
+      char* args[] = {"ls", NULL};
+      execv("/bin/ls", args);
+      // Only executes when child execv failes
+      perror("execv() failed");
+      exit(EXIT_FAILURE);
+    } else {
+      int status;
+      
+      if (waitpid(pid, &status, 0) == -1) {
+        perror("waitpid failed!");
+        exit(EXIT_FAILURE);  
+      }
+    }
   }
 
   free(line);
