@@ -4,10 +4,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <string.h>
-
-#define EXIT_SUCCESS 0
-#define EXIT_FAILURE 1
-#define PATH_MAX 256
+#include "config.h"
+#include "parser.h"
 
 int print_prompt() {
   char cwd[PATH_MAX];
@@ -47,6 +45,13 @@ int main() {
     /* Read user inputs. */
     ssize_t nread = getline(&line, &size, stdin);
     if (nread == -1) break;
+    
+    // Parse the user commands
+    struct args* args = parse(line);
+    if (args == NULL) {
+      perror("parse() failed1");
+      exit(EXIT_FAILURE);
+    }
 
     /* Create a child to execute user program. */
     pid_t pid = fork();
@@ -55,10 +60,9 @@ int main() {
       return EXIT_FAILURE;
     } else if (pid == 0) {
       // Child -> execute the new process
-      // For now, simply executes ls
-      char* args[] = {"ls", NULL};
-      execv("/bin/ls", args);
-      // Only executes when child execv failes
+      execvp(args->argv[0], args->argv);
+      
+      // Only executes when child execv fails
       perror("execv() failed");
       exit(EXIT_FAILURE);
     } else {
@@ -69,6 +73,8 @@ int main() {
         exit(EXIT_FAILURE);  
       }
     }
+    
+    free_args(args);
   }
 
   free(line);

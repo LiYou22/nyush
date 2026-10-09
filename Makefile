@@ -1,9 +1,21 @@
 CC = gcc
-CFLAGS=-g -pedantic -std=gnu17 -Wall -Werror -Wextra
+CFLAGS =-g -pedantic -std=gnu17 -Wall -Werror -Wextra -MMD -MP
+TARGET = nyush
 
-nyush: nyush.c
-	$(CC) $(CFLAGS) nyush.c -o nyush
+SRCS = nyush.c parser.c
+OBJS = $(SRCS:.c=.o)
+DEPS = $(SRCS:.c=.d)
 
-.PHONY: clean
+all : $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $^
+
+%.o : %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+.PHONY: clean all
 clean:
-	rm -f nyush
+	rm -f $(TARGET) $(OBJS) $(DEPS)
+
+-include $(DEPS)
