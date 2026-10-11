@@ -34,6 +34,14 @@ int print_prompt() {
   return EXIT_SUCCESS;
 }
 
+void handle_cd(const struct args* args) {
+  if (args->argc != 2) {
+    perror("Error: invalid command");
+  } else if (chdir(args->argv[1]) == -1) {
+    perror("chdir() failed!");
+  }
+}
+
 int main() {
   char *line = NULL;
   size_t size = 0;
@@ -49,31 +57,36 @@ int main() {
     // Parse the user commands
     struct args* args = parse(line);
     if (args == NULL) {
-      perror("parse() failed1");
-      exit(EXIT_FAILURE);
+      perror("parse() failed!");
     }
 
-    /* Create a child to execute user program. */
-    pid_t pid = fork();
-    if (pid < 0) {
-      perror("fork() failed!");
-      return EXIT_FAILURE;
-    } else if (pid == 0) {
-      // Child -> execute the new process
-      execvp(args->argv[0], args->argv);
-      
-      // Only executes when child execv fails
-      perror("execv() failed");
-      exit(EXIT_FAILURE);
+    /* Check if it's a built-in command. */
+    char* cmd = args->argv[0];
+    if (strcmp(cmd, "cd") == 0) {
+      handle_cd(args);
+    } else if (strcmp(cmd, "exit") == 0) {
+      break; 
     } else {
-      int status;
+      /* Create a child to execute user program. */
+      pid_t pid = fork();
+      if (pid < 0) {
+        perror("fork() failed!");
+      } else if (pid == 0) {
+        // Child -> execute the new process
+        execvp(args->argv[0], args->argv);
       
-      if (waitpid(pid, &status, 0) == -1) {
-        perror("waitpid failed!");
-        exit(EXIT_FAILURE);  
+        // Only executes when child execv fails
+        perror("execv() failed");
+        exit(EXIT_FAILURE);
+      } else {
+        int status;
+        if (waitpid(pid, &status, 0) == -1) {
+          perror("waitpid failed!");
+          exit(EXIT_FAILURE);  
+        }
       }
     }
-    
+
     free_args(args);
   }
 
