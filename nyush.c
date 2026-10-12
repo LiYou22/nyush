@@ -1,7 +1,9 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
 #include "config.h"
@@ -27,7 +29,7 @@ int print_prompt() {
     printf("[nyush %s]$ ", base);
     fflush(stdout);
   } else {
-    perror("getcwd() error!");
+    fprintf(stderr, "Error: getcwd() error!\n");
     return EXIT_FAILURE;
   }
 
@@ -36,10 +38,35 @@ int print_prompt() {
 
 void handle_cd(const struct args* args) {
   if (args->argc != 2) {
-    perror("Error: invalid command");
+    fprintf(stderr, "Error: invalid command\n");
   } else if (chdir(args->argv[1]) == -1) {
-    perror("chdir() failed!");
+    fprintf(stderr, "Error: invalid directory!\n");
   }
+}
+
+void handle_in_redir(const char* infile) {
+  int infd = open(infile, O_RDONLY);
+  if (infd == -1) {
+    fprintf(stderr, "Error: invalid file\n");
+    exit(EXIT_FAILURE);
+  }
+
+  dup2(infd, STDIN_FILENO);
+  close(infd);
+}
+
+void handle_out_redir(const char* outfile, const bool is_append) {
+  int outfd;
+  if (is_append) outfd = open(outfile, O_CREAT | O_WRONLY | O_APPEND, 0644);
+  else outfd = open(outfile, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+
+  if (outfd == -1) {
+    fprintf(stderr, "Error: cannot open file\n");
+    exit(EXIT_FAILURE);
+  }
+
+  dup2(outfd, STDOUT_FILENO);
+  close(outfd);
 }
 
 int main() {
@@ -57,7 +84,13 @@ int main() {
     // Parse the user commands
     struct args* args = parse(line);
     if (args == NULL) {
-      perror("parse() failed!");
+      fprintf(stderr, "Error: invalid command\n");
+      continue;
+    }
+
+    if (args->argc == 0) {
+      free_args(args);
+      continue;
     }
 
     /* Check if it's a built-in command. */
@@ -65,23 +98,33 @@ int main() {
     if (strcmp(cmd, "cd") == 0) {
       handle_cd(args);
     } else if (strcmp(cmd, "exit") == 0) {
-      break; 
+      if (args->argc != 1) {
+        fprintf(stderr, "Error: invalid command\n");
+        free_args(args);
+        continue;
+      } else {
+        free_args(args);
+        break;
+      }
     } else {
       /* Create a child to execute user program. */
       pid_t pid = fork();
       if (pid < 0) {
-        perror("fork() failed!");
+        fprintf(stderr, "Error: fork() failed!\n");
       } else if (pid == 0) {
+        if (args->infile) handle_in_redir(args->infile);
+        if (args->outfile) handle_out_redir(args->outfile, args->is_append);
+
         // Child -> execute the new process
         execvp(args->argv[0], args->argv);
       
         // Only executes when child execv fails
-        perror("execv() failed");
+        fprintf(stderr, "Error: execv() failed\n");
         exit(EXIT_FAILURE);
       } else {
         int status;
         if (waitpid(pid, &status, 0) == -1) {
-          perror("waitpid failed!");
+          fprintf(stderr, "Error: waitpid failed!\n");
           exit(EXIT_FAILURE);  
         }
       }
