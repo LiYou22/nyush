@@ -62,7 +62,7 @@ bool handle_exit(size_t argc) {
   }
 
   if (has_jobs()) {
-    fprintf(stderr, "Error: invalid job\n");
+    fprintf(stderr, "Error: there are suspended jobs\n");
     return false;
   }
 
@@ -100,7 +100,7 @@ void handle_fg(const struct args *args) {
   errno = 0;
   size_t idx = (size_t)strtoul(args->argv[1], &endptr, 10);
   if (errno == ERANGE || endptr == args->argv[1] || *endptr != '\0') {
-    fprintf(stderr, "Error: invalid command\n");
+    fprintf(stderr, "Error: invalid job\n");
     return;
   }
 
