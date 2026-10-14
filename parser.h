@@ -9,6 +9,7 @@ struct args {
   char* infile;
   char* outfile;
   bool is_append;
+  struct args* next;
 };
 
 struct args* parse(const char* line);

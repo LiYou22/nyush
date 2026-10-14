@@ -20,7 +20,7 @@ struct args* parse(const char* line) {
   /* Intialize an empty args struct. */
   struct args* args = (struct args*) malloc(sizeof(struct args));
   if (args == NULL) {
-    fprintf(stderr, "Error:malloc() failed!\n");
+    fprintf(stderr, "Error: malloc() failed!\n");
     exit(EXIT_FAILURE);
   }
 
@@ -35,6 +35,7 @@ struct args* parse(const char* line) {
   args->infile = NULL;
   args->outfile = NULL;
   args->is_append = false;
+  args->next = NULL;
 
   /* Iterate over the line to construct the args. */
   size_t start = 0;
@@ -43,6 +44,21 @@ struct args* parse(const char* line) {
   enum NextTokenType state = ARG;
   for (size_t i = 0; i <= line_len; i++) {
     char c = line[i]; 
+
+    // Handling pipes
+    if (c == '|') {
+      if (args->argc == 0 || args->outfile != NULL) {
+        free_args(args);
+        return NULL;
+      }
+
+      args->next = parse(line + i + 1);
+      if (args->next == NULL || args->next->argc == 0 || args->next->infile != NULL) {
+        free_args(args);
+        return NULL;
+      }
+      break;
+    }
 
     // Construct a new arg whenever encountering space, '\n', or reaching the end of the line
     if (c == ' ' || c == '\n' || c == '\0') {
@@ -127,7 +143,7 @@ struct args* parse(const char* line) {
   }
 
   // Error handling
-  if (state != ARG) {
+  if (state != ARG || (args->argc == 0 && (args->infile != NULL || args->outfile != NULL))) {
     free_args(args);
     return NULL;
   }
@@ -139,6 +155,11 @@ struct args* parse(const char* line) {
 }
 
 void free_args(struct args* args) {
+  /* Free next args. */
+  if (args->next != NULL) {
+    free_args(args->next);
+  }
+
   /* Free each arg. */
   for (size_t i = 0; i < args->argc; i++) {
     free(args->argv[i]);
