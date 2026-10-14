@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
@@ -9,6 +10,8 @@
 #include "config.h"
 #include "parser.h"
 
+
+/* Prompting */
 int print_prompt() {
   char cwd[PATH_MAX];
   
@@ -36,14 +39,42 @@ int print_prompt() {
   return EXIT_SUCCESS;
 }
 
+/* Built-in Commands */
+bool is_builtin(const char* cmd) {
+  return strcmp(cmd, "cd") == 0 || strcmp(cmd, "exit") == 0 ||
+          strcmp(cmd, "jobs") == 0 || strcmp(cmd, "fg") == 0;
+}
+
 void handle_cd(const struct args* args) {
   if (args->argc != 2) {
     fprintf(stderr, "Error: invalid command\n");
   } else if (chdir(args->argv[1]) == -1) {
-    fprintf(stderr, "Error: invalid directory!\n");
+    fprintf(stderr, "Error: invalid directory\n");
   }
 }
 
+bool handle_exit(size_t argc) {
+  if (argc != 1) {
+    fprintf(stderr, "Error: invalid command\n");
+    return false;
+  }
+
+  return true;
+}
+
+bool handle_builtin(const struct args* args) {
+  char* cmd = args->argv[0];
+  if (strcmp(cmd, "cd") == 0) {
+    handle_cd(args);
+  } else if (strcmp(cmd, "exit") == 0) {
+    return handle_exit(args->argc);
+  }
+
+  return false;
+}
+
+
+/* I/O Redirection. */
 void handle_in_redir(const char* infile) {
   int infd = open(infile, O_RDONLY);
   if (infd == -1) {
@@ -67,6 +98,100 @@ void handle_out_redir(const char* outfile, const bool is_append) {
 
   dup2(outfd, STDOUT_FILENO);
   close(outfd);
+}
+
+void exec_command(const struct args* args) {
+  if (args->infile) handle_in_redir(args->infile);
+  if (args->outfile) handle_out_redir(args->outfile, args->is_append);
+
+  // Child -> execute the new process
+  execvp(args->argv[0], args->argv);
+
+  // Only executes when child execv fails
+  fprintf(stderr, "Error: invalid program\n");
+  exit(EXIT_FAILURE);
+}
+
+void handle_pipe(const struct args* args) {
+  size_t n_prog = 0;
+  const struct args* ptr = args;
+  while (ptr != NULL) {
+    ++n_prog;
+    ptr = ptr->next;
+  }
+
+  int pipefds[n_prog-1][2];
+  for (size_t i = 0; i < n_prog - 1; ++i) {
+    if (pipe(pipefds[i]) == -1) {
+      fprintf(stderr, "Error: pipe failed\n");
+      return;
+    }
+  }
+
+  pid_t childs[n_prog];
+  const struct args* cur = args;
+  for (size_t i = 0; i < n_prog; ++i) {
+    pid_t pid = fork();
+    if (pid == 0) {
+      // For child, do the following
+      // 1. Connects pipes
+      if (i == 0) {
+        dup2(pipefds[i][1], STDOUT_FILENO);
+      } else if (i == n_prog - 1) {
+        dup2(pipefds[i-1][0], STDIN_FILENO);
+      } else {
+        dup2(pipefds[i][1], STDOUT_FILENO);
+        dup2(pipefds[i-1][0], STDIN_FILENO);
+      }
+
+      // 2. Close old file descriptors
+      for (size_t j = 0; j < n_prog - 1; ++j) {
+        close(pipefds[j][0]);
+        close(pipefds[j][1]);
+      }
+      
+      // 3. Execute the command -> never returns
+      exec_command(cur);
+    } else {
+      // Parent -> record child pid
+        childs[i] = pid;
+      }
+      // Update the command currently handled
+      cur = cur->next;
+    }
+
+  // Parent also has to close file descriptors 
+  for (size_t i = 0; i < n_prog - 1; ++i) {
+    close(pipefds[i][0]);
+    close(pipefds[i][1]);
+  }
+
+  // Parent wait for its childrens
+  for (size_t i = 0; i < n_prog; ++i) {
+    int status;
+    if (waitpid(childs[i], &status, 0) == -1) {
+      fprintf(stderr, "Error: waitpid failed!\n");
+      exit(EXIT_FAILURE);  
+    }
+  }
+}
+
+/* Spawn a child process to run a new program. */
+
+void spawn_child(const struct args* args) {
+  /* Create a child to execute user program. */
+  pid_t pid = fork();
+  if (pid < 0) {
+    fprintf(stderr, "Error: fork() failed!\n");
+  } else if (pid == 0) {
+    exec_command(args);
+  } else {
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+      fprintf(stderr, "Error: waitpid failed!\n");
+      exit(EXIT_FAILURE);  
+    }
+  }
 }
 
 int main() {
@@ -94,43 +219,18 @@ int main() {
     }
 
     /* Check if it's a built-in command. */
-    char* cmd = args->argv[0];
-    if (strcmp(cmd, "cd") == 0) {
-      handle_cd(args);
-    } else if (strcmp(cmd, "exit") == 0) {
-      if (args->argc != 1) {
-        fprintf(stderr, "Error: invalid command\n");
-        free_args(args);
-        continue;
-      } else {
-        free_args(args);
-        break;
-      }
+    bool is_exit = false;
+    if (args->next != NULL) {
+      handle_pipe(args);
+    } else if (is_builtin(args->argv[0])) {
+      is_exit = handle_builtin(args);
     } else {
       /* Create a child to execute user program. */
-      pid_t pid = fork();
-      if (pid < 0) {
-        fprintf(stderr, "Error: fork() failed!\n");
-      } else if (pid == 0) {
-        if (args->infile) handle_in_redir(args->infile);
-        if (args->outfile) handle_out_redir(args->outfile, args->is_append);
-
-        // Child -> execute the new process
-        execvp(args->argv[0], args->argv);
-      
-        // Only executes when child execv fails
-        fprintf(stderr, "Error: execv() failed\n");
-        exit(EXIT_FAILURE);
-      } else {
-        int status;
-        if (waitpid(pid, &status, 0) == -1) {
-          fprintf(stderr, "Error: waitpid failed!\n");
-          exit(EXIT_FAILURE);  
-        }
-      }
+      spawn_child(args);
     }
 
     free_args(args);
+    if (is_exit) break;
   }
 
   free(line);
