@@ -159,6 +159,31 @@ void handle_out_redir(const char *outfile, const bool is_append) {
   close(outfd);
 }
 
+bool locate_program(const char *cmd, char *buf, size_t size) {
+  size_t cmd_len = strlen(cmd);
+  char *backslash = strchr(cmd, '/');
+  if (backslash != NULL) {
+    // Absolute path & relative path
+    if (cmd_len + 1 >= size) {
+      return false;
+    }
+    memcpy(buf, cmd, cmd_len + 1);
+    buf[strlen(cmd)] = '\0';
+  } else {
+    // Only base name -> search under /user/bin/
+    char *prefix = "/usr/bin/";
+    size_t prefix_len = strlen(prefix);
+    if (prefix_len + cmd_len + 1 >= size) {
+      return false;
+    }
+    memcpy(buf, prefix, prefix_len);
+    memcpy(buf + prefix_len, cmd, cmd_len + 1);
+    buf[prefix_len + cmd_len] = '\0';
+  }
+
+  return true;
+}
+
 void exec_command(const struct args *args) {
   // Before executing the program, convert the signals back
   signal(SIGINT, SIG_DFL);
@@ -171,7 +196,12 @@ void exec_command(const struct args *args) {
     handle_out_redir(args->outfile, args->is_append);
 
   // Child -> execute the new process
-  execvp(args->argv[0], args->argv);
+  char path[PATH_MAX];
+  bool find_program = locate_program(args->argv[0], path, sizeof(path));
+  if (!find_program) {
+    fprintf(stderr, "Error: invalid program\n");
+  }
+  execv(path, args->argv);
 
   // Only executes when child execv fails
   fprintf(stderr, "Error: invalid program\n");
