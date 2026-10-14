@@ -2,7 +2,7 @@ CC = gcc
 CFLAGS =-g -pedantic -std=gnu17 -Wall -Werror -Wextra -MMD -MP
 TARGET = nyush
 
-SRCS = nyush.c parser.c
+SRCS = nyush.c parser.c jobs.c
 OBJS = $(SRCS:.c=.o)
 DEPS = $(SRCS:.c=.d)
 

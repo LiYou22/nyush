@@ -1,5 +1,7 @@
 #include "config.h"
+#include "job.h"
 #include "parser.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
@@ -59,7 +61,59 @@ bool handle_exit(size_t argc) {
     return false;
   }
 
+  if (has_jobs()) {
+    fprintf(stderr, "Error: invalid job\n");
+    return false;
+  }
+
   return true;
+}
+
+void handle_jobs(size_t argc) {
+  if (argc != 1) {
+    fprintf(stderr, "Error: invalid command\n");
+    return;
+  }
+
+  print_jobs();
+}
+
+void wait_fg(pid_t pid, const char *name) {
+  int status;
+  if (waitpid(pid, &status, WUNTRACED) == -1) {
+    fprintf(stderr, "Error: waitpid failed!\n");
+    exit(EXIT_FAILURE);
+  }
+
+  if (WIFSTOPPED(status))
+    add_job(pid, name);
+}
+
+void handle_fg(const struct args *args) {
+  if (args->argc != 2) {
+    fprintf(stderr, "Error: invalid command\n");
+    return;
+  }
+
+  // Convert argv[1] to index
+  char *endptr;
+  errno = 0;
+  size_t idx = (size_t)strtoul(args->argv[1], &endptr, 10);
+  if (errno == ERANGE || endptr == args->argv[1] || *endptr != '\0') {
+    fprintf(stderr, "Error: invalid command\n");
+    return;
+  }
+
+  struct job *job = delete_job(idx);
+  if (job == NULL) {
+    fprintf(stderr, "Error: invalid job\n");
+    return;
+  }
+
+  // Resume job
+  kill(job->pid, SIGCONT);
+  wait_fg(job->pid, job->name);
+  free_job(job);
 }
 
 bool handle_builtin(const struct args *args) {
@@ -68,6 +122,10 @@ bool handle_builtin(const struct args *args) {
     handle_cd(args);
   } else if (strcmp(cmd, "exit") == 0) {
     return handle_exit(args->argc);
+  } else if (strcmp(cmd, "jobs") == 0) {
+    handle_jobs(args->argc);
+  } else if (strcmp(cmd, "fg") == 0) {
+    handle_fg(args);
   }
 
   return false;
@@ -106,7 +164,7 @@ void exec_command(const struct args *args) {
   signal(SIGINT, SIG_DFL);
   signal(SIGQUIT, SIG_DFL);
   signal(SIGTSTP, SIG_DFL);
-  
+
   if (args->infile)
     handle_in_redir(args->infile);
   if (args->outfile)
@@ -128,7 +186,7 @@ void handle_pipe(const struct args *args) {
       fprintf(stderr, "Error: invalid command\n");
       return;
     }
-    
+
     ++n_prog;
     ptr = ptr->next;
   }
@@ -192,7 +250,7 @@ void handle_pipe(const struct args *args) {
 
 /* Spawn a child process to run a new program. */
 
-void spawn_child(const struct args *args) {
+void spawn_child(const struct args *args, char *line) {
   /* Create a child to execute user program. */
   pid_t pid = fork();
   if (pid < 0) {
@@ -200,11 +258,11 @@ void spawn_child(const struct args *args) {
   } else if (pid == 0) {
     exec_command(args);
   } else {
-    int status;
-    if (waitpid(pid, &status, 0) == -1) {
-      fprintf(stderr, "Error: waitpid failed!\n");
-      exit(EXIT_FAILURE);
+    char *newline = strchr(line, '\n');
+    if (newline) {
+      *newline = '\0';
     }
+    wait_fg(pid, line);
   }
 }
 
@@ -213,7 +271,9 @@ int main() {
   size_t size = 0;
 
   // Shell process should ignore SIGINT, SIGQUIT, and SIGTSTP
-  if (signal(SIGINT, SIG_IGN) == SIG_ERR || signal(SIGQUIT, SIG_IGN) == SIG_ERR || signal(SIGTSTP, SIG_IGN) == SIG_ERR) {
+  if (signal(SIGINT, SIG_IGN) == SIG_ERR ||
+      signal(SIGQUIT, SIG_IGN) == SIG_ERR ||
+      signal(SIGTSTP, SIG_IGN) == SIG_ERR) {
     fprintf(stderr, "Error: signal syscall failed\n");
   }
 
@@ -247,7 +307,7 @@ int main() {
       is_exit = handle_builtin(args);
     } else {
       /* Create a child to execute user program. */
-      spawn_child(args);
+      spawn_child(args, line);
     }
 
     free_args(args);
