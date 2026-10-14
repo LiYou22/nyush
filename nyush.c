@@ -1,29 +1,29 @@
+#include "config.h"
+#include "parser.h"
+#include <fcntl.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <fcntl.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
-#include <sys/stat.h>
 #include <unistd.h>
-#include <string.h>
-#include "config.h"
-#include "parser.h"
-
 
 /* Prompting */
 int print_prompt() {
   char cwd[PATH_MAX];
-  
+
   if (getcwd(cwd, sizeof(cwd)) != NULL) {
     /* Retrieve the basename of current working directory. */
-    
+
     // Find the last occurence of '/'
-    char* base = strrchr(cwd, '/');
+    char *base = strrchr(cwd, '/');
 
     // Handle the root directory vs. subdirectories
     if (base != NULL) {
-      base = (base[1] != '\0' ? base+1 : base);
+      base = (base[1] != '\0' ? base + 1 : base);
     } else {
       base = cwd;
     }
@@ -40,12 +40,12 @@ int print_prompt() {
 }
 
 /* Built-in Commands */
-bool is_builtin(const char* cmd) {
+bool is_builtin(const char *cmd) {
   return strcmp(cmd, "cd") == 0 || strcmp(cmd, "exit") == 0 ||
-          strcmp(cmd, "jobs") == 0 || strcmp(cmd, "fg") == 0;
+         strcmp(cmd, "jobs") == 0 || strcmp(cmd, "fg") == 0;
 }
 
-void handle_cd(const struct args* args) {
+void handle_cd(const struct args *args) {
   if (args->argc != 2) {
     fprintf(stderr, "Error: invalid command\n");
   } else if (chdir(args->argv[1]) == -1) {
@@ -62,8 +62,8 @@ bool handle_exit(size_t argc) {
   return true;
 }
 
-bool handle_builtin(const struct args* args) {
-  char* cmd = args->argv[0];
+bool handle_builtin(const struct args *args) {
+  char *cmd = args->argv[0];
   if (strcmp(cmd, "cd") == 0) {
     handle_cd(args);
   } else if (strcmp(cmd, "exit") == 0) {
@@ -73,9 +73,8 @@ bool handle_builtin(const struct args* args) {
   return false;
 }
 
-
 /* I/O Redirection. */
-void handle_in_redir(const char* infile) {
+void handle_in_redir(const char *infile) {
   int infd = open(infile, O_RDONLY);
   if (infd == -1) {
     fprintf(stderr, "Error: invalid file\n");
@@ -86,10 +85,12 @@ void handle_in_redir(const char* infile) {
   close(infd);
 }
 
-void handle_out_redir(const char* outfile, const bool is_append) {
+void handle_out_redir(const char *outfile, const bool is_append) {
   int outfd;
-  if (is_append) outfd = open(outfile, O_CREAT | O_WRONLY | O_APPEND, 0644);
-  else outfd = open(outfile, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+  if (is_append)
+    outfd = open(outfile, O_CREAT | O_WRONLY | O_APPEND, 0644);
+  else
+    outfd = open(outfile, O_CREAT | O_WRONLY | O_TRUNC, 0644);
 
   if (outfd == -1) {
     fprintf(stderr, "Error: cannot open file\n");
@@ -100,9 +101,16 @@ void handle_out_redir(const char* outfile, const bool is_append) {
   close(outfd);
 }
 
-void exec_command(const struct args* args) {
-  if (args->infile) handle_in_redir(args->infile);
-  if (args->outfile) handle_out_redir(args->outfile, args->is_append);
+void exec_command(const struct args *args) {
+  // Before executing the program, convert the signals back
+  signal(SIGINT, SIG_DFL);
+  signal(SIGQUIT, SIG_DFL);
+  signal(SIGTSTP, SIG_DFL);
+  
+  if (args->infile)
+    handle_in_redir(args->infile);
+  if (args->outfile)
+    handle_out_redir(args->outfile, args->is_append);
 
   // Child -> execute the new process
   execvp(args->argv[0], args->argv);
@@ -112,15 +120,20 @@ void exec_command(const struct args* args) {
   exit(EXIT_FAILURE);
 }
 
-void handle_pipe(const struct args* args) {
+void handle_pipe(const struct args *args) {
   size_t n_prog = 0;
-  const struct args* ptr = args;
+  const struct args *ptr = args;
   while (ptr != NULL) {
+    if (is_builtin(ptr->argv[0])) {
+      fprintf(stderr, "Error: invalid command\n");
+      return;
+    }
+    
     ++n_prog;
     ptr = ptr->next;
   }
 
-  int pipefds[n_prog-1][2];
+  int pipefds[n_prog - 1][2];
   for (size_t i = 0; i < n_prog - 1; ++i) {
     if (pipe(pipefds[i]) == -1) {
       fprintf(stderr, "Error: pipe failed\n");
@@ -129,19 +142,20 @@ void handle_pipe(const struct args* args) {
   }
 
   pid_t childs[n_prog];
-  const struct args* cur = args;
+  const struct args *cur = args;
   for (size_t i = 0; i < n_prog; ++i) {
     pid_t pid = fork();
     if (pid == 0) {
       // For child, do the following
+
       // 1. Connects pipes
       if (i == 0) {
         dup2(pipefds[i][1], STDOUT_FILENO);
       } else if (i == n_prog - 1) {
-        dup2(pipefds[i-1][0], STDIN_FILENO);
+        dup2(pipefds[i - 1][0], STDIN_FILENO);
       } else {
         dup2(pipefds[i][1], STDOUT_FILENO);
-        dup2(pipefds[i-1][0], STDIN_FILENO);
+        dup2(pipefds[i - 1][0], STDIN_FILENO);
       }
 
       // 2. Close old file descriptors
@@ -149,18 +163,18 @@ void handle_pipe(const struct args* args) {
         close(pipefds[j][0]);
         close(pipefds[j][1]);
       }
-      
+
       // 3. Execute the command -> never returns
       exec_command(cur);
     } else {
       // Parent -> record child pid
-        childs[i] = pid;
-      }
-      // Update the command currently handled
-      cur = cur->next;
+      childs[i] = pid;
     }
+    // Update the command currently handled
+    cur = cur->next;
+  }
 
-  // Parent also has to close file descriptors 
+  // Parent also has to close file descriptors
   for (size_t i = 0; i < n_prog - 1; ++i) {
     close(pipefds[i][0]);
     close(pipefds[i][1]);
@@ -171,14 +185,14 @@ void handle_pipe(const struct args* args) {
     int status;
     if (waitpid(childs[i], &status, 0) == -1) {
       fprintf(stderr, "Error: waitpid failed!\n");
-      exit(EXIT_FAILURE);  
+      exit(EXIT_FAILURE);
     }
   }
 }
 
 /* Spawn a child process to run a new program. */
 
-void spawn_child(const struct args* args) {
+void spawn_child(const struct args *args) {
   /* Create a child to execute user program. */
   pid_t pid = fork();
   if (pid < 0) {
@@ -189,7 +203,7 @@ void spawn_child(const struct args* args) {
     int status;
     if (waitpid(pid, &status, 0) == -1) {
       fprintf(stderr, "Error: waitpid failed!\n");
-      exit(EXIT_FAILURE);  
+      exit(EXIT_FAILURE);
     }
   }
 }
@@ -198,16 +212,23 @@ int main() {
   char *line = NULL;
   size_t size = 0;
 
+  // Shell process should ignore SIGINT, SIGQUIT, and SIGTSTP
+  if (signal(SIGINT, SIG_IGN) == SIG_ERR || signal(SIGQUIT, SIG_IGN) == SIG_ERR || signal(SIGTSTP, SIG_IGN) == SIG_ERR) {
+    fprintf(stderr, "Error: signal syscall failed\n");
+  }
+
   while (1) {
     /* Print prompts. */
-    if (print_prompt() != EXIT_SUCCESS) return EXIT_FAILURE;
+    if (print_prompt() != EXIT_SUCCESS)
+      return EXIT_FAILURE;
 
     /* Read user inputs. */
     ssize_t nread = getline(&line, &size, stdin);
-    if (nread == -1) break;
-    
+    if (nread == -1)
+      break;
+
     // Parse the user commands
-    struct args* args = parse(line);
+    struct args *args = parse(line);
     if (args == NULL) {
       fprintf(stderr, "Error: invalid command\n");
       continue;
@@ -230,7 +251,8 @@ int main() {
     }
 
     free_args(args);
-    if (is_exit) break;
+    if (is_exit)
+      break;
   }
 
   free(line);
